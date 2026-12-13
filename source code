@@ -1,0 +1,675 @@
+package com.example;
+
+import android.annotation.SuppressLint;
+import android.app.Dialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.LayoutInflater;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageButton;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+import androidx.activity.ComponentActivity;
+import androidx.activity.EdgeToEdge;
+import androidx.activity.SystemBarStyle;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.lifecycle.ViewModelProvider;
+import com.example.calculator.CalculatorViewModel;
+import com.example.calculator.CalculatorViewModel.CalculatorError;
+import com.example.calculator.CalculatorViewModel.CalculatorUiState;
+import com.example.calculator.CalculatorViewModel.HistoryEntry;
+import com.example.calculator.CalculatorViewModel.StateObserver;
+import com.example.calculator.CalculatorViewModel.ThemePreference;
+import com.example.calculator.ThemePalette;
+import java.util.List;
+
+public class MainActivity extends ComponentActivity {
+
+    private CalculatorViewModel viewModel;
+    private final StateObserver stateObserver = this::renderUiState;
+
+    private LinearLayout rootContainer;
+    private View statusDot;
+    private TextView brandBadge;
+    private ImageButton btnToggleHaptics;
+    private ImageButton btnToggleTheme;
+    private ImageButton btnHistory;
+    private View historyBadgeDot;
+
+    private LinearLayout displayPanel;
+    private HorizontalScrollView displayScroll;
+    private TextView tvExpression;
+    private TextView tvPreview;
+    private LinearLayout btnCopy;
+    private ImageView ivCopy;
+    private TextView tvCopyLabel;
+    private ImageButton btnBackspace;
+
+    // Landscape-only inline history views (nullable in portrait)
+    private LinearLayout inlineHistoryPanel;
+    private TextView tvInlineHistoryTitle;
+    private TextView btnInlineClearHistory;
+    private TextView tvInlineHistoryEmpty;
+    private ScrollView inlineHistoryScroll;
+    private LinearLayout inlineHistoryList;
+
+    // Keypad buttons
+    private Button[] digitButtons;
+    private Button[] operatorButtons;
+    private Button[] utilityButtons;
+    private Button btnEquals;
+
+    private Dialog historyDialog;
+    private ThemePalette activePalette;
+    private boolean lastAppliedDark;
+    private int basePaddingLeft;
+    private int basePaddingTop;
+    private int basePaddingRight;
+    private int basePaddingBottom;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        EdgeToEdge.enable(this);
+        setContentView(R.layout.activity_main);
+
+        viewModel = new ViewModelProvider(this).get(CalculatorViewModel.class);
+
+        bindViews();
+        applySafeWindowInsets();
+        wireButtonListeners();
+
+        viewModel.addObserver(stateObserver);
+    }
+
+    private void bindViews() {
+        rootContainer = findViewById(R.id.root_container);
+        basePaddingLeft = rootContainer.getPaddingLeft();
+        basePaddingTop = rootContainer.getPaddingTop();
+        basePaddingRight = rootContainer.getPaddingRight();
+        basePaddingBottom = rootContainer.getPaddingBottom();
+
+        statusDot = findViewById(R.id.status_dot);
+        brandBadge = findViewById(R.id.brand_badge);
+        btnToggleHaptics = findViewById(R.id.btn_toggle_haptics);
+        btnToggleTheme = findViewById(R.id.btn_toggle_theme);
+        btnHistory = findViewById(R.id.btn_history);
+        historyBadgeDot = findViewById(R.id.history_badge_dot);
+
+        displayPanel = findViewById(R.id.display_panel);
+        displayScroll = findViewById(R.id.display_scroll);
+        tvExpression = findViewById(R.id.tv_expression);
+        tvPreview = findViewById(R.id.tv_preview);
+        btnCopy = findViewById(R.id.btn_copy);
+        ivCopy = findViewById(R.id.iv_copy);
+        tvCopyLabel = findViewById(R.id.tv_copy_label);
+        btnBackspace = findViewById(R.id.btn_backspace);
+
+        inlineHistoryPanel = findViewById(R.id.inline_history_panel);
+        tvInlineHistoryTitle = findViewById(R.id.tv_inline_history_title);
+        btnInlineClearHistory = findViewById(R.id.btn_inline_clear_history);
+        tvInlineHistoryEmpty = findViewById(R.id.tv_inline_history_empty);
+        inlineHistoryScroll = findViewById(R.id.inline_history_scroll);
+        inlineHistoryList = findViewById(R.id.inline_history_list);
+
+        digitButtons =
+                new Button[] {
+                    findViewById(R.id.btn_0),
+                    findViewById(R.id.btn_1),
+                    findViewById(R.id.btn_2),
+                    findViewById(R.id.btn_3),
+                    findViewById(R.id.btn_4),
+                    findViewById(R.id.btn_5),
+                    findViewById(R.id.btn_6),
+                    findViewById(R.id.btn_7),
+                    findViewById(R.id.btn_8),
+                    findViewById(R.id.btn_9),
+                    findViewById(R.id.btn_decimal),
+                    findViewById(R.id.btn_toggle_sign)
+                };
+
+        operatorButtons =
+                new Button[] {
+                    findViewById(R.id.btn_divide),
+                    findViewById(R.id.btn_multiply),
+                    findViewById(R.id.btn_subtract),
+                    findViewById(R.id.btn_add)
+                };
+
+        utilityButtons =
+                new Button[] {
+                    findViewById(R.id.btn_ac),
+                    findViewById(R.id.btn_paren),
+                    findViewById(R.id.btn_percent)
+                };
+
+        btnEquals = findViewById(R.id.btn_equals);
+    }
+
+    private void applySafeWindowInsets() {
+        ViewCompat.setOnApplyWindowInsetsListener(
+                rootContainer,
+                (v, windowInsets) -> {
+                    Insets insets =
+                            windowInsets.getInsets(
+                                    WindowInsetsCompat.Type.systemBars()
+                                            | WindowInsetsCompat.Type.displayCutout());
+                    v.setPadding(
+                            basePaddingLeft + insets.left,
+                            basePaddingTop + insets.top,
+                            basePaddingRight + insets.right,
+                            basePaddingBottom + insets.bottom);
+                    return windowInsets;
+                });
+    }
+
+    private void wireButtonListeners() {
+        btnToggleHaptics.setOnClickListener(v -> viewModel.onToggleHaptics());
+        btnToggleTheme.setOnClickListener(v -> viewModel.onCycleTheme());
+
+        if (btnHistory != null) {
+            btnHistory.setOnClickListener(v -> showHistoryDialog());
+        }
+
+        if (btnInlineClearHistory != null) {
+            btnInlineClearHistory.setOnClickListener(v -> viewModel.onClearHistory());
+        }
+
+        btnCopy.setOnClickListener(
+                v -> {
+                    CalculatorUiState state = viewModel.getCurrentState();
+                    String toCopy =
+                            state.livePreview != null ? state.livePreview : state.displayExpression;
+                    ClipboardManager clipboard =
+                            (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (clipboard != null) {
+                        clipboard.setPrimaryClip(ClipData.newPlainText("Calculator Result", toCopy));
+                    }
+                    performKeyHaptic(v, false);
+                    Toast.makeText(
+                                    this,
+                                    getString(R.string.copied_to_clipboard, toCopy),
+                                    Toast.LENGTH_SHORT)
+                            .show();
+                });
+
+        btnBackspace.setOnClickListener(
+                v -> {
+                    performKeyHaptic(v, false);
+                    viewModel.onBackspace();
+                });
+
+        btnBackspace.setOnLongClickListener(
+                v -> {
+                    performKeyHaptic(v, true);
+                    viewModel.onAllClear();
+                    return true;
+                });
+
+        wireDigitButton(R.id.btn_0, '0');
+        wireDigitButton(R.id.btn_1, '1');
+        wireDigitButton(R.id.btn_2, '2');
+        wireDigitButton(R.id.btn_3, '3');
+        wireDigitButton(R.id.btn_4, '4');
+        wireDigitButton(R.id.btn_5, '5');
+        wireDigitButton(R.id.btn_6, '6');
+        wireDigitButton(R.id.btn_7, '7');
+        wireDigitButton(R.id.btn_8, '8');
+        wireDigitButton(R.id.btn_9, '9');
+
+        attachKeyEffects(findViewById(R.id.btn_decimal), false);
+        findViewById(R.id.btn_decimal)
+                .setOnClickListener(
+                        v -> {
+                            performKeyHaptic(v, false);
+                            viewModel.onDecimal();
+                        });
+
+        attachKeyEffects(findViewById(R.id.btn_toggle_sign), false);
+        findViewById(R.id.btn_toggle_sign)
+                .setOnClickListener(
+                        v -> {
+                            performKeyHaptic(v, false);
+                            viewModel.onToggleSign();
+                        });
+
+        wireOperatorButton(R.id.btn_divide, '÷');
+        wireOperatorButton(R.id.btn_multiply, '×');
+        wireOperatorButton(R.id.btn_subtract, '−');
+        wireOperatorButton(R.id.btn_add, '+');
+
+        attachKeyEffects(findViewById(R.id.btn_ac), true);
+        findViewById(R.id.btn_ac)
+                .setOnClickListener(
+                        v -> {
+                            performKeyHaptic(v, true);
+                            viewModel.onAllClear();
+                        });
+
+        attachKeyEffects(findViewById(R.id.btn_paren), false);
+        findViewById(R.id.btn_paren)
+                .setOnClickListener(
+                        v -> {
+                            performKeyHaptic(v, false);
+                            viewModel.onSmartParenthesis();
+                        });
+
+        attachKeyEffects(findViewById(R.id.btn_percent), false);
+        findViewById(R.id.btn_percent)
+                .setOnClickListener(
+                        v -> {
+                            performKeyHaptic(v, false);
+                            viewModel.onPercent();
+                        });
+
+        attachKeyEffects(btnEquals, true);
+        btnEquals.setOnClickListener(
+                v -> {
+                    performKeyHaptic(v, true);
+                    viewModel.onEquals();
+                });
+    }
+
+    private void wireDigitButton(int viewId, char digit) {
+        Button button = findViewById(viewId);
+        attachKeyEffects(button, false);
+        button.setOnClickListener(
+                v -> {
+                    performKeyHaptic(v, false);
+                    viewModel.onDigit(digit);
+                });
+    }
+
+    private void wireOperatorButton(int viewId, char op) {
+        Button button = findViewById(viewId);
+        attachKeyEffects(button, false);
+        button.setOnClickListener(
+                v -> {
+                    performKeyHaptic(v, false);
+                    viewModel.onOperator(op);
+                });
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private void attachKeyEffects(View view, boolean strongPress) {
+        view.setOnTouchListener(
+                (v, event) -> {
+                    int action = event.getActionMasked();
+                    if (action == MotionEvent.ACTION_DOWN) {
+                        v.animate()
+                                .scaleX(strongPress ? 0.93f : 0.95f)
+                                .scaleY(strongPress ? 0.93f : 0.95f)
+                                .setDuration(65)
+                                .start();
+                    } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                        v.animate().scaleX(1f).scaleY(1f).setDuration(95).start();
+                    }
+                    return false;
+                });
+    }
+
+    private void performKeyHaptic(View view, boolean strong) {
+        if (!viewModel.getCurrentState().hapticsEnabled) {
+            return;
+        }
+        int feedback =
+                strong ? HapticFeedbackConstants.LONG_PRESS : HapticFeedbackConstants.KEYBOARD_TAP;
+        view.performHapticFeedback(feedback);
+    }
+
+    private void renderUiState(CalculatorUiState state) {
+        boolean isDark = isEffectiveDark(state.themePreference);
+        if (activePalette == null || lastAppliedDark != isDark) {
+            applyPalette(isDark);
+        }
+
+        tvExpression.setText(state.displayExpression);
+        int len = state.displayExpression.length();
+        boolean isLandscape =
+                getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+        float spSize;
+        if (isLandscape) {
+            spSize = len <= 10 ? 40f : (len <= 15 ? 32f : 24f);
+        } else {
+            spSize = len <= 9 ? 54f : (len <= 13 ? 42f : (len <= 18 ? 34f : 28f));
+        }
+        tvExpression.setTextSize(TypedValue.COMPLEX_UNIT_SP, spSize);
+        displayScroll.post(() -> displayScroll.fullScroll(View.FOCUS_RIGHT));
+
+        if (state.error == CalculatorError.DIVIDE_BY_ZERO) {
+            tvPreview.setText(R.string.error_divide_by_zero);
+            tvPreview.setTextColor(activePalette.error);
+        } else if (state.error == CalculatorError.INVALID_EXPRESSION) {
+            tvPreview.setText(R.string.error_invalid_expression);
+            tvPreview.setTextColor(activePalette.error);
+        } else if (state.livePreview != null) {
+            tvPreview.setText("= " + state.livePreview);
+            tvPreview.setTextColor(activePalette.mutedText);
+        } else {
+            tvPreview.setText("");
+        }
+
+        boolean empty = state.isExpressionEmpty();
+        btnBackspace.setEnabled(!empty);
+        btnBackspace.setImageTintList(
+                ColorStateList.valueOf(
+                        empty
+                                ? Color.argb(
+                                        90,
+                                        Color.red(activePalette.mutedText),
+                                        Color.green(activePalette.mutedText),
+                                        Color.blue(activePalette.mutedText))
+                                : activePalette.onBackground));
+
+        btnToggleHaptics.setImageResource(
+                state.hapticsEnabled ? R.drawable.ic_haptics_on : R.drawable.ic_haptics_off);
+        btnToggleHaptics.setImageTintList(
+                ColorStateList.valueOf(
+                        state.hapticsEnabled
+                                ? activePalette.onBackground
+                                : activePalette.mutedText));
+
+        int themeIconRes;
+        if (state.themePreference == ThemePreference.LIGHT) {
+            themeIconRes = R.drawable.ic_theme_light;
+        } else if (state.themePreference == ThemePreference.DARK) {
+            themeIconRes = R.drawable.ic_theme_dark;
+        } else {
+            themeIconRes = R.drawable.ic_theme_auto;
+        }
+        btnToggleTheme.setImageResource(themeIconRes);
+
+        if (historyBadgeDot != null) {
+            historyBadgeDot.setVisibility(state.history.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+
+        if (inlineHistoryPanel != null) {
+            renderInlineHistory(state.history);
+        }
+    }
+
+    private boolean isEffectiveDark(ThemePreference pref) {
+        if (pref == ThemePreference.DARK) {
+            return true;
+        }
+        if (pref == ThemePreference.LIGHT) {
+            return false;
+        }
+        int nightFlags =
+                getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return nightFlags == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    private void applyPalette(boolean isDark) {
+        lastAppliedDark = isDark;
+        activePalette = isDark ? ThemePalette.dark() : ThemePalette.light();
+
+        SystemBarStyle barStyle =
+                isDark
+                        ? SystemBarStyle.dark(Color.TRANSPARENT)
+                        : SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT);
+        EdgeToEdge.enable(this, barStyle, barStyle);
+
+        rootContainer.setBackgroundColor(activePalette.background);
+        brandBadge.setTextColor(activePalette.mutedText);
+
+        GradientDrawable dotDrawable = new GradientDrawable();
+        dotDrawable.setShape(GradientDrawable.OVAL);
+        dotDrawable.setColor(activePalette.equalsKey);
+        statusDot.setBackground(dotDrawable);
+
+        if (historyBadgeDot != null) {
+            GradientDrawable badgeDrawable = new GradientDrawable();
+            badgeDrawable.setShape(GradientDrawable.OVAL);
+            badgeDrawable.setColor(activePalette.equalsKey);
+            historyBadgeDot.setBackground(badgeDrawable);
+        }
+
+        btnToggleTheme.setImageTintList(ColorStateList.valueOf(activePalette.onBackground));
+        if (btnHistory != null) {
+            btnHistory.setImageTintList(ColorStateList.valueOf(activePalette.onBackground));
+        }
+
+        displayPanel.setBackground(
+                ThemePalette.createDisplayGradient(
+                        this,
+                        activePalette.surface,
+                        activePalette.surfaceElevated,
+                        activePalette.displayBorder));
+        tvExpression.setTextColor(activePalette.onBackground);
+
+        btnCopy.setBackground(
+                ThemePalette.createRoundedRipple(
+                        this,
+                        activePalette.accentTint,
+                        0,
+                        false,
+                        14f,
+                        activePalette.ripple));
+        ivCopy.setImageTintList(ColorStateList.valueOf(activePalette.equalsKey));
+        tvCopyLabel.setTextColor(activePalette.equalsKey);
+
+        btnBackspace.setBackground(
+                ThemePalette.createRoundedRipple(
+                        this,
+                        activePalette.surfaceElevated,
+                        0,
+                        false,
+                        14f,
+                        activePalette.ripple));
+
+        for (Button btn : digitButtons) {
+            btn.setBackground(
+                    ThemePalette.createRoundedRipple(
+                            this,
+                            activePalette.digitKey,
+                            activePalette.keyBorder,
+                            true,
+                            22f,
+                            activePalette.ripple));
+            btn.setTextColor(activePalette.onDigitKey);
+        }
+
+        for (Button btn : operatorButtons) {
+            btn.setBackground(
+                    ThemePalette.createRoundedRipple(
+                            this,
+                            activePalette.operatorKey,
+                            activePalette.keyBorder,
+                            true,
+                            22f,
+                            activePalette.ripple));
+            btn.setTextColor(activePalette.onOperatorKey);
+        }
+
+        for (Button btn : utilityButtons) {
+            btn.setBackground(
+                    ThemePalette.createRoundedRipple(
+                            this,
+                            activePalette.utilityKey,
+                            activePalette.keyBorder,
+                            true,
+                            22f,
+                            activePalette.ripple));
+            btn.setTextColor(activePalette.onUtilityKey);
+        }
+
+        btnEquals.setBackground(
+                ThemePalette.createRoundedRipple(
+                        this,
+                        activePalette.equalsKey,
+                        0,
+                        false,
+                        22f,
+                        activePalette.ripple));
+        btnEquals.setTextColor(activePalette.onEqualsKey);
+
+        if (inlineHistoryPanel != null) {
+            inlineHistoryPanel.setBackground(
+                    ThemePalette.createDisplayGradient(
+                            this,
+                            activePalette.surface,
+                            activePalette.surfaceElevated,
+                            activePalette.displayBorder));
+            tvInlineHistoryTitle.setTextColor(activePalette.onBackground);
+            btnInlineClearHistory.setTextColor(activePalette.equalsKey);
+            tvInlineHistoryEmpty.setTextColor(activePalette.mutedText);
+        }
+    }
+
+    private void renderInlineHistory(List<HistoryEntry> history) {
+        inlineHistoryList.removeAllViews();
+        if (history.isEmpty()) {
+            tvInlineHistoryEmpty.setVisibility(View.VISIBLE);
+            inlineHistoryScroll.setVisibility(View.GONE);
+            btnInlineClearHistory.setVisibility(View.GONE);
+            return;
+        }
+        tvInlineHistoryEmpty.setVisibility(View.GONE);
+        inlineHistoryScroll.setVisibility(View.VISIBLE);
+        btnInlineClearHistory.setVisibility(View.VISIBLE);
+
+        LayoutInflater inflater = LayoutInflater.from(this);
+        for (HistoryEntry entry : history) {
+            View itemView = inflater.inflate(R.layout.item_history, inlineHistoryList, false);
+            bindHistoryItemView(itemView, entry, () -> viewModel.onUseHistoryItem(entry.rawResult));
+            inlineHistoryList.addView(itemView);
+        }
+    }
+
+    private void showHistoryDialog() {
+        if (historyDialog != null && historyDialog.isShowing()) {
+            return;
+        }
+        historyDialog = new Dialog(this);
+        historyDialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        View sheetView = LayoutInflater.from(this).inflate(R.layout.dialog_history, null);
+        historyDialog.setContentView(sheetView);
+
+        Window window = historyDialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            WindowManager.LayoutParams params = window.getAttributes();
+            params.width = ViewGroup.LayoutParams.MATCH_PARENT;
+            params.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+            params.gravity = Gravity.BOTTOM;
+            window.setAttributes(params);
+        }
+
+        LinearLayout sheetRoot = sheetView.findViewById(R.id.history_sheet_root);
+        TextView tvTitle = sheetView.findViewById(R.id.tv_sheet_title);
+        ImageButton btnClear = sheetView.findViewById(R.id.btn_sheet_clear);
+        ImageButton btnClose = sheetView.findViewById(R.id.btn_sheet_close);
+        View divider = sheetView.findViewById(R.id.sheet_divider);
+        LinearLayout emptyContainer = sheetView.findViewById(R.id.sheet_empty_container);
+        ImageView ivEmpty = sheetView.findViewById(R.id.iv_sheet_empty);
+        TextView tvEmptyTitle = sheetView.findViewById(R.id.tv_sheet_empty_title);
+        TextView tvEmptySubtitle = sheetView.findViewById(R.id.tv_sheet_empty_subtitle);
+        ScrollView scrollView = sheetView.findViewById(R.id.sheet_history_scroll);
+        LinearLayout listLayout = sheetView.findViewById(R.id.sheet_history_list);
+
+        sheetRoot.setBackground(ThemePalette.createSheetBackground(this, activePalette.surface));
+        tvTitle.setTextColor(activePalette.onBackground);
+        btnClear.setImageTintList(ColorStateList.valueOf(activePalette.equalsKey));
+        btnClose.setImageTintList(ColorStateList.valueOf(activePalette.onBackground));
+        divider.setBackgroundColor(activePalette.displayBorder);
+        ivEmpty.setImageTintList(ColorStateList.valueOf(activePalette.mutedText));
+        tvEmptyTitle.setTextColor(activePalette.onBackground);
+        tvEmptySubtitle.setTextColor(activePalette.mutedText);
+
+        Runnable populate =
+                () -> {
+                    List<HistoryEntry> history = viewModel.getCurrentState().history;
+                    listLayout.removeAllViews();
+                    if (history.isEmpty()) {
+                        btnClear.setVisibility(View.GONE);
+                        emptyContainer.setVisibility(View.VISIBLE);
+                        scrollView.setVisibility(View.GONE);
+                    } else {
+                        btnClear.setVisibility(View.VISIBLE);
+                        emptyContainer.setVisibility(View.GONE);
+                        scrollView.setVisibility(View.VISIBLE);
+                        LayoutInflater inflater = LayoutInflater.from(this);
+                        for (HistoryEntry entry : history) {
+                            View itemView =
+                                    inflater.inflate(R.layout.item_history, listLayout, false);
+                            bindHistoryItemView(
+                                    itemView,
+                                    entry,
+                                    () -> {
+                                        viewModel.onUseHistoryItem(entry.rawResult);
+                                        historyDialog.dismiss();
+                                    });
+                            listLayout.addView(itemView);
+                        }
+                    }
+                };
+
+        populate.run();
+
+        btnClear.setOnClickListener(
+                v -> {
+                    viewModel.onClearHistory();
+                    populate.run();
+                });
+        btnClose.setOnClickListener(v -> historyDialog.dismiss());
+
+        historyDialog.show();
+    }
+
+    private void bindHistoryItemView(View itemView, HistoryEntry entry, Runnable onSelectResult) {
+        itemView.setBackground(
+                ThemePalette.createRoundedRipple(
+                        this,
+                        activePalette.surfaceElevated,
+                        activePalette.displayBorder,
+                        true,
+                        16f,
+                        activePalette.ripple));
+        TextView tvExpr = itemView.findViewById(R.id.tv_history_expression);
+        TextView tvRes = itemView.findViewById(R.id.tv_history_result);
+        tvExpr.setText(entry.expressionDisplay);
+        tvExpr.setTextColor(activePalette.mutedText);
+        tvRes.setText("= " + entry.resultDisplay);
+        tvRes.setTextColor(activePalette.onBackground);
+
+        itemView.setOnClickListener(v -> onSelectResult.run());
+        tvExpr.setOnClickListener(
+                v -> {
+                    viewModel.onUseHistoryItem(entry.rawExpression);
+                    if (historyDialog != null && historyDialog.isShowing()) {
+                        historyDialog.dismiss();
+                    }
+                });
+    }
+
+    @Override
+    protected void onDestroy() {
+        viewModel.removeObserver(stateObserver);
+        if (historyDialog != null && historyDialog.isShowing()) {
+            historyDialog.dismiss();
+        }
+        super.onDestroy();
+    }
+}
